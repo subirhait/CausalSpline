@@ -12,6 +12,8 @@ was renamed.
 
 * Windows 11 (local), R 4.6.0
 * win-builder, R-devel (2026-12-21 r91136 ucrt)
+* win-builder, R-release
+* GitHub Actions: macOS, Windows and Ubuntu (release); Ubuntu (devel, oldrel-1)
 
 ## R CMD check results
 
