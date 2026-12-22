@@ -2,9 +2,9 @@
 #'
 #' @description
 #' Fits a model for the conditional distribution of a continuous treatment
-#' \eqn{T | X} (the generalised propensity score). Covariates are entered
-#' linearly by default; spline transformations of the treatment are not needed
-#' here since this models the treatment, not the outcome.
+#' \eqn{T | X} (the generalised propensity score). Continuous covariates are
+#' entered as splines with \code{df} degrees of freedom. Covariates with few
+#' distinct values are entered linearly.
 #'
 #' @param treatment Numeric vector of treatment values.
 #' @param covariates Numeric matrix of confounders.
@@ -41,6 +41,14 @@ gps_model <- function(treatment,
   family      <- match.arg(family)
 
   X_df  <- as.data.frame(covariates)
+  if (!is.null(df)) {
+    # Splines only for covariates with enough distinct values
+    fn   <- if (spline_type == "ns") splines::ns else splines::bs
+    X_df <- as.data.frame(lapply(X_df, function(x) {
+      if (is.numeric(x) && length(unique(x)) > max(10, 2 * df))
+        I(matrix(as.numeric(fn(x, df = df)), nrow = length(x))) else x
+    }))
+  }
   df_gps <- data.frame(T_treat = treatment, X_df)
 
   if (family == "gaussian") {

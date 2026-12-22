@@ -39,9 +39,9 @@ A list with:
 }
 \description{
 Fits a model for the conditional distribution of a continuous treatment
-\eqn{T | X} (the generalised propensity score). Covariates are entered
-linearly by default; spline transformations of the treatment are not needed
-here since this models the treatment, not the outcome.
+\eqn{T | X} (the generalised propensity score). Continuous covariates are
+entered as splines with \code{df} degrees of freedom. Covariates with few
+distinct values are entered linearly.
 }
 \examples{
 dat <- simulate_dose_response(n = 200, dgp = "linear")

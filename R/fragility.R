@@ -24,6 +24,8 @@
 #'   \item{\code{se}}{Standard error of \eqn{E[Y(t)]} from the fitted curve.}
 #'   \item{\code{derivative}}{First derivative \eqn{f'(t)}.}
 #'   \item{\code{second_derivative}}{Second derivative \eqn{f''(t)}.}
+#'   \item{\code{derivative_se}, \code{second_derivative_se}}{Pointwise
+#'     standard errors of the two derivatives.}
 #' }
 #'
 #' @examples
@@ -87,12 +89,26 @@ gradient_curve <- function(object, grid = NULL, h = NULL, eps = 1e-6, ...) {
       mur[good2] / (hr[good2] * (hl[good2] + hr[good2]))
   )
 
+  # ── Standard errors of the derivatives (same finite differences) ──────────
+  dsgn <- function(v) .spline_design(v, object$spline_type, object$knots,
+                                     object$t_range)
+  B0 <- dsgn(grid); BL <- dsgn(left); BR <- dsgn(right)
+  D1 <- (BR - BL) / (hl + hr)
+  D2 <- matrix(NA_real_, nrow(B0), ncol(B0))
+  D2[good2, ] <- 2 * (
+    BL[good2, , drop = FALSE] / (hl[good2] * (hl[good2] + hr[good2])) -
+      B0[good2, , drop = FALSE] / (hl[good2] * hr[good2]) +
+      BR[good2, , drop = FALSE] / (hr[good2] * (hl[good2] + hr[good2])))
+  se_of <- function(D) sqrt(pmax(rowSums((D %*% object$curve_vcov) * D), 0))
+
   data.frame(
-    t                 = grid,
-    estimate          = mu0,
-    se                = se0,
-    derivative        = d1,
-    second_derivative = d2
+    t                    = grid,
+    estimate             = mu0,
+    se                   = se0,
+    derivative           = d1,
+    second_derivative    = d2,
+    derivative_se        = se_of(D1),
+    second_derivative_se = se_of(D2)
   )
 }
 
@@ -130,7 +146,24 @@ gradient_curve <- function(object, grid = NULL, h = NULL, eps = 1e-6, ...) {
 #'   (default) or \code{"inverse_slope"}.
 #' @param t_obs Optional numeric vector of observed treatment values (used to
 #'   compute support density). If \code{NULL}, density column is omitted.
+#' @param cutoffs Optional numeric vector of length 2 with absolute cutoffs for
+#'   \code{"moderate"} and \code{"high"} fragility. If \code{NULL} (default),
+#'   the 50th and 75th percentiles of this curve are used.
+#' @param eta Positive number that stabilises the support-weighted score.
+#'   Default \code{0.05}.
 #' @param ... Ignored.
+#'
+#' @section Interpretation:
+#' With the default \code{cutoffs}, about 25\% of the grid is labelled
+#' \code{"high"} for every curve, including an exactly linear one. The zones
+#' then rank regions within one curve. They are not evidence that a curve is
+#' fragile, and they cannot be compared across curves.
+#'
+#' \code{fragility_norm} divides by the standard error, so it becomes
+#' \emph{smaller} where the curve is estimated imprecisely. A low value can
+#' therefore mean weak data support. For a warning score that increases with
+#' uncertainty or sparse support, use \code{fragility_unc} or
+#' \code{fragility_support}.
 #'
 #' @return A data frame of class \code{"fragility_curve"} with columns:
 #' \describe{
@@ -142,6 +175,11 @@ gradient_curve <- function(object, grid = NULL, h = NULL, eps = 1e-6, ...) {
 #'   \item{\code{fragility}}{Pointwise fragility \eqn{F(t)}.}
 #'   \item{\code{fragility_norm}}{Uncertainty-normalised fragility
 #'     \eqn{F^*(t) = F(t) / \text{SE}(\hat{\mu}(t))}.}
+#'   \item{\code{fragility_unc}}{Uncertainty-weighted warning score
+#'     \eqn{F(t) \times SE(f'(t))}, larger where the slope is imprecise.}
+#'   \item{\code{fragility_support}}{Support-weighted warning score
+#'     \eqn{F(t) / (q(t) + \eta)}, where \eqn{q(t)} is the treatment density
+#'     divided by its maximum (only if \code{t_obs} supplied).}
 #'   \item{\code{fragility_zone}}{Factor: \code{"low"}, \code{"moderate"},
 #'     \code{"high"}.}
 #'   \item{\code{high_fragility}}{Logical: \code{TRUE} if above 75th
@@ -164,8 +202,12 @@ fragility_curve <- function(object,
                             eps   = NULL,
                             type  = c("curvature_ratio", "inverse_slope"),
                             t_obs = NULL,
+                            cutoffs = NULL,
+                            eta = 0.05,
                             ...) {
   type <- match.arg(type)
+  if (!is.numeric(eta) || length(eta) != 1 || is.na(eta) || eta <= 0)
+    stop("`eta` must be a positive number.")
 
   g <- gradient_curve(object = object, grid = grid, h = h, ...)
 
@@ -185,9 +227,20 @@ fragility_curve <- function(object,
   # ── (E) Uncertainty-normalised fragility F*(t) = F(t) / SE(mu(t)) ─────────
   g$fragility_norm <- g$fragility / (g$se + 1e-10)
 
+  # ── Warning scores: larger where the shape is less trustworthy ─────────────
+  g$fragility_unc <- g$fragility * g$derivative_se
+
   # ── (B) Interpretation zones ───────────────────────────────────────────────
-  q50 <- stats::quantile(g$fragility, 0.50, na.rm = TRUE)
-  q75 <- stats::quantile(g$fragility, 0.75, na.rm = TRUE)
+  if (is.null(cutoffs)) {
+    q50 <- stats::quantile(g$fragility, 0.50, na.rm = TRUE)
+    q75 <- stats::quantile(g$fragility, 0.75, na.rm = TRUE)
+  } else {
+    if (!is.numeric(cutoffs) || length(cutoffs) != 2 || anyNA(cutoffs) ||
+        cutoffs[1] >= cutoffs[2])
+      stop("`cutoffs` must be two increasing numbers.")
+    q50 <- cutoffs[1]
+    q75 <- cutoffs[2]
+  }
 
   g$high_fragility <- !is.na(g$fragility) & g$fragility > q75
   g$fragility_zone <- ifelse(
@@ -204,9 +257,14 @@ fragility_curve <- function(object,
                                         to   = max(g$t),
                                         n    = length(g$t))
     g$support_density <- stats::approx(dens$x, dens$y, xout = g$t)$y
+    # Support relative to the best-supported dose in the whole sample
+    q_max <- max(stats::density(t_obs)$y)
+    g$fragility_support <- g$fragility / (g$support_density / q_max + eta)
   }
 
   g$fragility_type <- type
+  attr(g, "cutoffs")  <- unname(c(q50, q75))
+  attr(g, "relative") <- is.null(cutoffs)
   class(g) <- c("fragility_curve", "data.frame")
   g
 }
@@ -230,8 +288,8 @@ fragility_curve <- function(object,
 #'   Default \code{NULL} (auto).
 #' @param type Fragility definition: \code{"curvature_ratio"} (default) or
 #'   \code{"inverse_slope"}.
-#' @param normalize Logical. Divide integral by interval length? Default
-#'   \code{TRUE}.
+#' @param normalize Logical. If \code{TRUE} (default), \code{value} is the
+#'   integral divided by interval length; otherwise it is the integral.
 #' @param t_obs Optional numeric vector of observed treatment values for
 #'   support density. Default \code{NULL}.
 #' @param ... Ignored.
@@ -244,6 +302,8 @@ fragility_curve <- function(object,
 #'   \item{\code{integral_fragility}}{Trapezoidal integral of fragility over
 #'     \eqn{[a, b]}.}
 #'   \item{\code{average_fragility}}{Integral divided by interval length.}
+#'   \item{\code{value}}{The average or the integral, as chosen by
+#'     \code{normalize}.}
 #'   \item{\code{normalized}}{Logical flag.}
 #'   \item{\code{curve}}{The full \code{fragility_curve} data frame.}
 #' }
@@ -308,6 +368,7 @@ region_fragility <- function(object,
     type               = type,
     integral_fragility = integral,
     average_fragility  = avg_fragility,
+    value              = if (normalize) avg_fragility else integral,
     normalized         = normalize,
     curve              = fc
   )
@@ -342,17 +403,27 @@ region_fragility <- function(object,
 plot.fragility_curve <- function(x, ...) {
 
   ftype <- unique(x$fragility_type)
-  q75   <- stats::quantile(x$fragility, 0.75, na.rm = TRUE)
-  q50   <- stats::quantile(x$fragility, 0.50, na.rm = TRUE)
+  cuts  <- attr(x, "cutoffs")
+  if (is.null(cuts))
+    cuts <- unname(stats::quantile(x$fragility, c(0.50, 0.75), na.rm = TRUE))
+  q50   <- cuts[1]
+  q75   <- cuts[2]
+  rel   <- !isFALSE(attr(x, "relative"))
+  lab_h <- if (rel) "top 25% of this curve" else "above cutoff"
 
   # ── Top panel: dose-response curve with fragility shading ─────────────────
-  hi <- x[!is.na(x$high_fragility) & x$high_fragility, ]
+  # One rectangle per contiguous high-fragility region
+  runs <- rle(!is.na(x$high_fragility) & x$high_fragility)
+  last <- cumsum(runs$lengths)
+  first <- last - runs$lengths + 1
+  first <- first[runs$values]
+  last  <- last[runs$values]
 
   p_curve <- ggplot2::ggplot(x, ggplot2::aes(x = t, y = estimate)) +
     {
-      if (nrow(hi) > 0)
+      if (length(first) > 0)
         ggplot2::annotate("rect",
-                          xmin = min(hi$t), xmax = max(hi$t),
+                          xmin = x$t[first], xmax = x$t[last],
                           ymin = -Inf,      ymax = Inf,
                           fill = "#D6604D", alpha = 0.08)
       else
@@ -361,7 +432,7 @@ plot.fragility_curve <- function(x, ...) {
     ggplot2::geom_line(colour = "#2166AC", linewidth = 1.1) +
     ggplot2::labs(
       title    = "Dose-response curve with fragility regions",
-      subtitle = paste0("Shaded = high fragility (top 25%)  |  Type: ", ftype),
+      subtitle = paste0("Shaded = high fragility (", lab_h, ")  |  Type: ", ftype),
       x        = NULL,
       y        = "E[Y(t)]"
     ) +
@@ -387,8 +458,7 @@ plot.fragility_curve <- function(x, ...) {
     ggplot2::labs(
       x       = "Treatment (T)",
       y       = "Fragility",
-      caption = paste0("Red dashed = 75th pct (high)  |  ",
-                       "Grey dotted = 50th pct (moderate)")
+      caption = "Red dashed = high cutoff  |  Grey dotted = moderate cutoff"
     ) +
     ggplot2::theme_bw(base_size = 12)
 
@@ -411,7 +481,7 @@ plot.fragility_curve <- function(x, ...) {
         inherit.aes  = FALSE
       ) +
       ggplot2::labs(caption = paste0(
-        "Red dashed = 75th pct  |  ",
+        "Red dashed = high cutoff  |  ",
         "Grey area = treatment support density"
       ))
   }

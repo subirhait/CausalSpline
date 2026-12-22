@@ -11,6 +11,8 @@ fragility_curve(
   eps = NULL,
   type = c("curvature_ratio", "inverse_slope"),
   t_obs = NULL,
+  cutoffs = NULL,
+  eta = 0.05,
   ...
 )
 }
@@ -31,6 +33,13 @@ to \eqn{0.05 \times \text{median}(|f'(t)|)}. If numeric, used directly.}
 \item{t_obs}{Optional numeric vector of observed treatment values (used to
 compute support density). If \code{NULL}, density column is omitted.}
 
+\item{cutoffs}{Optional numeric vector of length 2 with absolute cutoffs for
+\code{"moderate"} and \code{"high"} fragility. If \code{NULL} (default),
+the 50th and 75th percentiles of this curve are used.}
+
+\item{eta}{Positive number that stabilises the support-weighted score.
+Default \code{0.05}.}
+
 \item{...}{Ignored.}
 }
 \value{
@@ -44,6 +53,11 @@ A data frame of class \code{"fragility_curve"} with columns:
   \item{\code{fragility}}{Pointwise fragility \eqn{F(t)}.}
   \item{\code{fragility_norm}}{Uncertainty-normalised fragility
     \eqn{F^*(t) = F(t) / \text{SE}(\hat{\mu}(t))}.}
+  \item{\code{fragility_unc}}{Uncertainty-weighted warning score
+    \eqn{F(t) \times SE(f'(t))}, larger where the slope is imprecise.}
+  \item{\code{fragility_support}}{Support-weighted warning score
+    \eqn{F(t) / (q(t) + \eta)}, where \eqn{q(t)} is the treatment density
+    divided by its maximum (only if \code{t_obs} supplied).}
   \item{\code{fragility_zone}}{Factor: \code{"low"}, \code{"moderate"},
     \code{"high"}.}
   \item{\code{high_fragility}}{Logical: \code{TRUE} if above 75th
@@ -74,6 +88,20 @@ derivatives of the fitted dose-response curve, with five enhancements:
     marks points above the 75th percentile.
 }
 }
+\section{Interpretation}{
+
+With the default \code{cutoffs}, about 25\% of the grid is labelled
+\code{"high"} for every curve, including an exactly linear one. The zones
+then rank regions within one curve. They are not evidence that a curve is
+fragile, and they cannot be compared across curves.
+
+\code{fragility_norm} divides by the standard error, so it becomes
+\emph{smaller} where the curve is estimated imprecisely. A low value can
+therefore mean weak data support. For a warning score that increases with
+uncertainty or sparse support, use \code{fragility_unc} or
+\code{fragility_support}.
+}
+
 \examples{
 dat <- simulate_dose_response(200, dgp = "threshold")
 fit <- causal_spline(Y ~ T | X1 + X2 + X3, data = dat)

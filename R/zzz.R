@@ -45,8 +45,9 @@
 #'   \item{G-computation}{The outcome model includes spline(T) + X. The
 #'     curve is obtained by marginalising over the observed X distribution.
 #'     Consistent if the outcome model is correctly specified.}
-#'   \item{Doubly Robust}{Combines IPW and g-computation. Consistent if
-#'     at least one of the two models is correctly specified.}
+#'   \item{Doubly Robust}{Regresses an augmented pseudo-outcome on the
+#'     treatment spline (Kennedy et al., 2017). Consistent if at least one of
+#'     the two models is correctly specified.}
 #' }
 #'
 #' @references
@@ -58,7 +59,6 @@
 #' \doi{10.1093/biomet/87.3.706}
 #'
 #' @importFrom sandwich vcovHC vcovCL
-#' @importFrom boot boot boot.ci
 #' @importFrom splines ns bs
 #' @importFrom stats lm glm coef predict fitted residuals sd var quantile
 #'   qnorm dnorm dgamma dbeta rnorm rbinom Gamma quasibinomial
@@ -73,4 +73,4 @@
 utils::globalVariables(c("t", "estimate", "lower", "upper",
                          "true_effect", "w", "T", "fragility",
                          "high_fragility", "dens_scaled",
-                         "support_density", "fragility_type"))
+                         "support_density", "fragility_type", ".w"))

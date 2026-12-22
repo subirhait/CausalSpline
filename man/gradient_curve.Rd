@@ -29,6 +29,8 @@ A data frame with columns:
   \item{\code{se}}{Standard error of \eqn{E[Y(t)]} from the fitted curve.}
   \item{\code{derivative}}{First derivative \eqn{f'(t)}.}
   \item{\code{second_derivative}}{Second derivative \eqn{f''(t)}.}
+  \item{\code{derivative_se}, \code{second_derivative_se}}{Pointwise
+    standard errors of the two derivatives.}
 }
 }
 \description{

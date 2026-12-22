@@ -126,7 +126,7 @@ plot.causal_spline <- function(x, rug = TRUE, truth = NULL,
     ggplot2::labs(title   = title, x = xlab, y = ylab,
                   caption = paste0(round(100 * x$conf_level),
                                    "% pointwise CI  |  ",
-                                   "Dashed = marginal mean E[Y(t)]")) +
+                                   "Dashed = mean of the curve")) +
     ggplot2::theme_bw(base_size = 13) +
     ggplot2::theme(plot.title = ggplot2::element_text(face = "bold"))
 
@@ -148,7 +148,7 @@ plot.causal_spline <- function(x, rug = TRUE, truth = NULL,
       ) +
       ggplot2::labs(caption = paste0(
         round(100 * x$conf_level), "% pointwise CI  |  ",
-        "Red = true curve  |  Dashed = E[Y(t)]"
+        "Red = true curve  |  Dashed = mean of the curve"
       ))
   }
   p
@@ -195,36 +195,15 @@ predict.causal_spline <- function(object, newt, se_fit = FALSE,
     )
   }
 
-  # ── Spline basis at new points ─────────────────────────────────────────────
-  spline_fn   <- if (object$spline_type == "ns") splines::ns else splines::bs
-  T_basis_new <- stats::predict(
-    spline_fn(seq(t_lo, t_hi, length.out = 100),
-              knots          = object$knots,
-              Boundary.knots = object$t_range,
-              intercept      = FALSE),
-    newx = newt
-  )
+  # ── Same coefficients and covariance as the fitted curve ───────────────────
+  Xmat <- .spline_design(newt, object$spline_type, object$knots,
+                         object$t_range)
+  est  <- as.numeric(Xmat %*% object$curve_coef)
+  out  <- data.frame(t = newt, estimate = est, extrapolated = is_extrap)
 
-  # ── Build design matrix ────────────────────────────────────────────────────
-  coefs <- stats::coef(object$outcome_fit)
-  n_sp  <- ncol(T_basis_new)
-  n_cov <- length(coefs) - 1 - n_sp
-  if (n_cov > 0) {
-    X_mean <- matrix(0, nrow = length(newt), ncol = n_cov)
-    Xmat   <- cbind(1, T_basis_new, X_mean)
-  } else {
-    Xmat   <- cbind(1, T_basis_new)
-  }
-
-  est <- as.numeric(Xmat %*% coefs[seq_len(ncol(Xmat))])
-  out <- data.frame(t = newt, estimate = est, extrapolated = is_extrap)
-
-  # ── Optional SEs ──────────────────────────────────────────────────────────
   if (se_fit) {
-    V    <- sandwich::vcovHC(object$outcome_fit, type = "HC3")
-    se_v <- sqrt(pmax(rowSums((Xmat %*% V[seq_len(ncol(Xmat)),
-                                          seq_len(ncol(Xmat))]) * Xmat), 0))
-    z         <- stats::qnorm(1 - (1 - object$conf_level) / 2)
+    se_v <- sqrt(pmax(rowSums((Xmat %*% object$curve_vcov) * Xmat), 0))
+    z    <- stats::qnorm(1 - (1 - object$conf_level) / 2)
     out$se    <- se_v
     out$lower <- est - z * se_v
     out$upper <- est + z * se_v

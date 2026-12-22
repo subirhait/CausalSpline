@@ -2,7 +2,7 @@
 
 <!-- badges: start -->
 [![CRAN status](https://www.r-pkg.org/badges/version/CausalSpline)](https://CRAN.R-project.org/package=CausalSpline)
-[![R-CMD-check](https://github.com/causalfragility-lab/CausalSpline/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/causalfragility-lab/CausalSpline/actions/workflows/R-CMD-check.yaml)
+[![R-CMD-check](https://github.com/subirhait/CausalSpline/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/subirhait/CausalSpline/actions/workflows/R-CMD-check.yaml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 <!-- badges: end -->
 
@@ -34,7 +34,7 @@ where $f(T)$ is a natural cubic spline or B-spline, estimated via **IPW**,
 install.packages("CausalSpline")
 
 # Development version
-remotes::install_github("causalfragility-lab/CausalSpline")
+remotes::install_github("subirhait/CausalSpline")
 ```
 
 ---
@@ -95,6 +95,9 @@ plot(fc_curv)
 region_fragility(fit, a = 3, b = 6, type = "curvature_ratio")
 ```
 
+By default the `high` zone is the top 25% of each curve, so it ranks regions
+within one curve and always flags something. Use `cutoffs` for absolute limits.
+
 These diagnostics complement traditional sensitivity analyses by examining the
 **internal geometric stability** of the causal function — where is the estimated
 relationship flat, rapidly changing, or structurally ambiguous?
@@ -107,7 +110,7 @@ relationship flat, rapidly changing, or structurally ambiguous?
 |---|---|---|
 | Inverse Probability Weighting | `"ipw"` | GPS model correct |
 | G-computation | `"gcomp"` | Outcome model correct |
-| Doubly Robust (AIPW) | `"dr"` | At least one model correct |
+| Doubly Robust (augmented pseudo-outcome) | `"dr"` | At least one model correct |
 
 ---
 
@@ -154,6 +157,10 @@ MultiSpline fits multivariate spline regressions for prediction, CausalSpline:
 
 ## References
 
+- Kennedy, E. H., Ma, Z., McHugh, M. D., & Small, D. S. (2017).
+  Non-parametric methods for doubly robust estimation of continuous treatment
+  effects. *Journal of the Royal Statistical Society: Series B*, 79(4),
+  1229–1245.
 - Hirano, K., & Imbens, G. W. (2004). The propensity score with continuous
   treatments. In *Applied Bayesian Modeling and Causal Inference from
   Incomplete-Data Perspectives* (pp. 73–84). Wiley.

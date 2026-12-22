@@ -35,8 +35,8 @@ Default \code{NULL} (auto).}
 \item{type}{Fragility definition: \code{"curvature_ratio"} (default) or
 \code{"inverse_slope"}.}
 
-\item{normalize}{Logical. Divide integral by interval length? Default
-\code{TRUE}.}
+\item{normalize}{Logical. If \code{TRUE} (default), \code{value} is the
+integral divided by interval length; otherwise it is the integral.}
 
 \item{t_obs}{Optional numeric vector of observed treatment values for
 support density. Default \code{NULL}.}
@@ -52,6 +52,8 @@ A list with elements:
   \item{\code{integral_fragility}}{Trapezoidal integral of fragility over
     \eqn{[a, b]}.}
   \item{\code{average_fragility}}{Integral divided by interval length.}
+  \item{\code{value}}{The average or the integral, as chosen by
+    \code{normalize}.}
   \item{\code{normalized}}{Logical flag.}
   \item{\code{curve}}{The full \code{fragility_curve} data frame.}
 }

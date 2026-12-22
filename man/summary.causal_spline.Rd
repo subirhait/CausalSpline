@@ -11,6 +11,16 @@
 
 \item{...}{Ignored.}
 }
+\value{
+Invisibly returns the input \code{causal_spline} object
+  \code{object}, unchanged. The function is called for its side effect of
+  printing a detailed summary to the console, including the original call,
+  estimation method, spline configuration, treatment variable statistics,
+  IPW diagnostics (effective sample size and weight range, if applicable),
+  and a table of the estimated dose-response curve at seven representative
+  percentile points (treatment value, point estimate, standard error, and
+  confidence interval bounds).
+}
 \description{
 Summary method for causal_spline objects
 }

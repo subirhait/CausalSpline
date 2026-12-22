@@ -55,8 +55,9 @@ Identification relies on two standard assumptions:
   \item{G-computation}{The outcome model includes spline(T) + X. The
     curve is obtained by marginalising over the observed X distribution.
     Consistent if the outcome model is correctly specified.}
-  \item{Doubly Robust}{Combines IPW and g-computation. Consistent if
-    at least one of the two models is correctly specified.}
+  \item{Doubly Robust}{Regresses an augmented pseudo-outcome on the
+    treatment spline (Kennedy et al., 2017). Consistent if at least one of
+    the two models is correctly specified.}
 }
 }
 
@@ -71,8 +72,8 @@ dose-response functions. \emph{Biometrika}, 87(3), 706-710.
 \seealso{
 Useful links:
 \itemize{
-  \item \url{https://github.com/causalfragility-lab/CausalSpline}
-  \item Report bugs at \url{https://github.com/causalfragility-lab/CausalSpline/issues}
+  \item \url{https://github.com/subirhait/CausalSpline}
+  \item Report bugs at \url{https://github.com/subirhait/CausalSpline/issues}
 }
 
 }

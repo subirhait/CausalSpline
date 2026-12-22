@@ -1,6 +1,6 @@
 ---
 title: "Introduction to CausalSpline: Nonlinear Causal Dose-Response Estimation"
-author: "Your Name"
+author: "Subir Hait"
 date: "`r Sys.Date()`"
 output: rmarkdown::html_vignette
 vignette: >
@@ -34,7 +34,7 @@ But many real-world relationships are genuinely nonlinear:
 
 **CausalSpline** replaces the linear $\beta_1 T$ with a spline $f(T)$:
 
-$$Y = \beta_0 + f(T) + \gamma X + \varepsilon, \quad E[Y(t)] = \beta_0 + f(t)$$
+$$Y = \beta_0 + f(T) + \gamma X + \varepsilon, \quad E[Y(t)] = \beta_0 + f(t) + \gamma E[X]$$
 
 under standard unconfoundedness and positivity assumptions.
 
@@ -43,11 +43,11 @@ under standard unconfoundedness and positivity assumptions.
 ## Installation
 
 ```r
-# From CRAN (once published)
+# From CRAN
 install.packages("CausalSpline")
 
 # Development version from GitHub
-remotes::install_github("yourgithub/CausalSpline")
+remotes::install_github("subirhait/CausalSpline")
 ```
 
 ---
@@ -66,7 +66,9 @@ dat <- simulate_dose_response(n = 600, dgp = "threshold", confounding = 0.6)
 head(dat)
 ```
 
-The true dose-response is flat below $T = 3$, then rises linearly:
+The true dose-response is flat below $T = 3$, then rises linearly. Only a
+small share of the simulated treatments fall below 3, so the data say little
+about the flat part:
 
 ```{r true-curve, fig.cap="True vs observed relationship"}
 plot(dat$T, dat$Y, pch = 16, col = rgb(0, 0, 0, 0.2),

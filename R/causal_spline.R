@@ -15,8 +15,8 @@
 #' @param data A data frame containing all variables in \code{formula}.
 #' @param method Character string. Estimation method: \code{"ipw"} (inverse
 #'   probability weighting via GPS), \code{"gcomp"} (g-computation / outcome
-#'   regression), or \code{"dr"} (doubly-robust, combines both). Default
-#'   \code{"ipw"}.
+#'   regression), or \code{"dr"} (augmented doubly-robust estimator; see
+#'   Details). Default \code{"ipw"}.
 #' @param spline_type Character string. Type of spline basis for \eqn{f(T)}:
 #'   \code{"ns"} (natural cubic spline, default) or \code{"bs"} (B-spline).
 #' @param df_exposure Integer. Degrees of freedom for the treatment spline
@@ -24,8 +24,9 @@
 #' @param knots_exposure Numeric vector of interior knot positions for the
 #'   treatment spline. If \code{NULL} (default), knots are placed at quantiles
 #'   of the treatment distribution.
-#' @param df_gps Integer. Degrees of freedom for the GPS (propensity) spline
-#'   used in the \code{"ipw"} method. Default \code{4}.
+#' @param df_gps Integer or \code{NULL}. Degrees of freedom for the spline of
+#'   each continuous covariate in the GPS model (\code{"ipw"} and
+#'   \code{"dr"}). Default \code{4}. Use \code{NULL} for linear covariates.
 #' @param gps_family Character string. Family for the GPS model:
 #'   \code{"gaussian"} (default) for a linear GPS, \code{"gamma"}, or
 #'   \code{"beta"} for positive / bounded treatments.
@@ -37,7 +38,8 @@
 #' @param eval_points Numeric vector of specific treatment values at which to
 #'   evaluate the curve. Overrides \code{eval_grid} if supplied.
 #' @param se_method Character string. Method for standard errors:
-#'   \code{"sandwich"} (default, fast) or \code{"bootstrap"}.
+#'   \code{"sandwich"} (default, fast; treats the estimated GPS as known) or
+#'   \code{"bootstrap"} (refits every step, including the GPS model).
 #' @param boot_reps Integer. Number of bootstrap replications when
 #'   \code{se_method = "bootstrap"}. Default \code{500}.
 #' @param conf_level Numeric. Confidence level for intervals. Default
@@ -48,12 +50,15 @@
 #' \describe{
 #'   \item{\code{curve}}{A data frame with columns \code{t} (treatment grid),
 #'     \code{estimate} (E[Y(t)]), \code{se}, \code{lower}, \code{upper}.}
-#'   \item{\code{ate}}{Estimated average treatment effect over the observed
-#'     treatment range (scalar).}
+#'   \item{\code{ate}}{Mean of the estimated curve over the evaluation grid.
+#'     This is an average outcome level, not a treatment contrast. The name is
+#'     kept for compatibility.}
 #'   \item{\code{weights}}{Numeric vector of final (trimmed, normalised)
 #'     IPW weights (only for \code{method = "ipw"} or \code{"dr"}).}
 #'   \item{\code{gps_fit}}{The fitted GPS model object.}
 #'   \item{\code{outcome_fit}}{The fitted outcome model object.}
+#'   \item{\code{curve_coef}, \code{curve_vcov}}{Coefficients of the curve on
+#'     the basis (1, spline(t)) and their covariance matrix.}
 #'   \item{\code{call}}{The matched call.}
 #'   \item{\code{method}}{The estimation method used.}
 #'   \item{\code{spline_type}}{Spline type used.}
@@ -61,7 +66,24 @@
 #'   \item{\code{data_summary}}{Summary statistics of the treatment variable.}
 #' }
 #'
+#' @details
+#' With \code{method = "dr"} the function forms the pseudo-outcome
+#' \deqn{\xi = w \{Y - \hat m(T, X)\} + n^{-1} \sum_j \hat m(T, X_j),}
+#' where \eqn{w} is the stabilised GPS weight and \eqn{\hat m} is the outcome
+#' regression, and regresses \eqn{\xi} on the treatment spline (Kennedy et al.,
+#' 2017). The curve is consistent, up to spline approximation error and weight
+#' trimming, if either the GPS model or the outcome model is correct. The
+#' default standard errors assume both are correct; use
+#' \code{se_method = "bootstrap"} when that is in doubt.
+#'
+#' Rows with a missing value in any model variable are removed.
+#'
 #' @references
+#' Kennedy, E. H., Ma, Z., McHugh, M. D., & Small, D. S. (2017).
+#' Non-parametric methods for doubly robust estimation of continuous treatment
+#' effects. \emph{Journal of the Royal Statistical Society: Series B}, 79(4),
+#' 1229-1245. \doi{10.1111/rssb.12212}
+#'
 #' Hirano, K., & Imbens, G. W. (2004). The propensity score with continuous
 #' treatments. \emph{Applied Bayesian Modeling and Causal Inference from
 #' Incomplete-Data Perspectives}, 226164, 73-84.
@@ -133,70 +155,67 @@ causal_spline <- function(formula,
   }
 
   # ── 3. Build spline basis for treatment ─────────────────────────────────────
-  spline_fn <- if (spline_type == "ns") splines::ns else splines::bs
+  # A cubic B-spline without intercept has (interior knots + 3) columns; a
+  # natural spline has (interior knots + 1).
+  n_knots <- if (spline_type == "ns") df_exposure - 1L else df_exposure - 3L
   if (is.null(knots_exposure)) {
-    knot_probs     <- seq(0, 1, length.out = df_exposure + 1)[-c(1, df_exposure + 1)]
-    knots_exposure <- stats::quantile(Tr, probs = knot_probs, na.rm = TRUE)
-  }
-  T_basis      <- spline_fn(Tr, knots = knots_exposure,
-                            Boundary.knots = t_range, intercept = FALSE)
-  T_basis_grid <- stats::predict(T_basis, newx = t_grid)
-
-  # ── 4. Fit GPS model (needed for IPW / DR) ──────────────────────────────────
-  gps_fit <- NULL
-  weights  <- rep(1, n)
-
-  if (method %in% c("ipw", "dr")) {
-    gps_fit <- gps_model(
-      treatment   = Tr,
-      covariates  = X,
-      spline_type = spline_type,
-      df          = df_gps,
-      family      = gps_family,
-      verbose     = verbose
-    )
-    weights <- .compute_ipw_weights(Tr, gps_fit, gps_family)
-    if (!is.null(trim_quantiles)) {
-      weights <- trim_weights(weights, trim_quantiles)
+    if (n_knots < 0)
+      stop("`df_exposure` must be at least ",
+           if (spline_type == "ns") 1 else 3,
+           " for spline_type = \"", spline_type, "\".")
+    if (n_knots > 0) {
+      knot_probs     <- seq(0, 1, length.out = n_knots + 2)
+      knot_probs     <- knot_probs[-c(1, n_knots + 2)]
+      knots_exposure <- stats::quantile(Tr, probs = knot_probs, na.rm = TRUE)
     }
-    weights <- weights / mean(weights)  # Hajek-style normalisation
-    if (verbose) message("[CausalSpline] ESS = ",
-                         round(sum(weights)^2 / sum(weights^2)))
+  }
+  B      <- .spline_design(Tr, spline_type, knots_exposure, t_range)
+  B_grid <- .spline_design(t_grid, spline_type, knots_exposure, t_range)
+
+  # ── 4. Point estimate ───────────────────────────────────────────────────────
+  est <- .estimate_beta(Y, Tr, X, B, method, spline_type, df_gps, gps_family,
+                        trim_quantiles, verbose)
+  if (anyNA(est$beta))
+    stop("The model matrix is rank deficient. Reduce `df_exposure` or remove ",
+         "collinear covariates.")
+
+  # ── 5. Covariance matrix of the curve coefficients ──────────────────────────
+  if (se_method == "sandwich") {
+    V <- .sandwich_beta(Y, X, B, est, method)
+  } else {
+    # Every step, including the GPS model and the weights, is refitted.
+    draws <- matrix(NA_real_, boot_reps, length(est$beta))
+    for (r in seq_len(boot_reps)) {
+      id <- sample.int(n, n, replace = TRUE)
+      draws[r, ] <- tryCatch(
+        .estimate_beta(Y[id], Tr[id], X[id, , drop = FALSE],
+                       B[id, , drop = FALSE], method, spline_type, df_gps,
+                       gps_family, trim_quantiles, FALSE)$beta,
+        error = function(e) rep(NA_real_, length(est$beta)))
+    }
+    ok <- stats::complete.cases(draws)
+    if (sum(ok) < 2) stop("Too few successful bootstrap replications.")
+    if (any(!ok)) warning(sum(!ok), " bootstrap replications failed.",
+                          call. = FALSE)
+    V <- stats::var(draws[ok, , drop = FALSE])
   }
 
-  # ── 5. Estimate outcome model / g-computation ────────────────────────────────
-  outcome_fit <- NULL
-  curve_est   <- NULL
-
-  if (method == "ipw") {
-    curve_est   <- .fit_ipw_spline(Y, T_basis, T_basis_grid, weights,
-                                   se_method, boot_reps, conf_level, Tr, t_grid)
-    outcome_fit <- curve_est$fit
-
-  } else if (method == "gcomp") {
-    curve_est   <- .fit_gcomp_spline(Y, Tr, T_basis, T_basis_grid, X,
-                                     spline_type, knots_exposure, t_range,
-                                     t_grid, se_method, boot_reps, conf_level)
-    outcome_fit <- curve_est$fit
-
-  } else {  # doubly-robust
-    ipw_part    <- .fit_ipw_spline(Y, T_basis, T_basis_grid, weights,
-                                   se_method, boot_reps, conf_level, Tr, t_grid)
-    gcomp_part  <- .fit_gcomp_spline(Y, Tr, T_basis, T_basis_grid, X,
-                                     spline_type, knots_exposure, t_range,
-                                     t_grid, se_method, boot_reps, conf_level)
-    curve_est   <- .combine_dr(ipw_part, gcomp_part, conf_level)
-    outcome_fit <- gcomp_part$fit
-  }
+  pred  <- as.numeric(B_grid %*% est$beta)
+  se_g  <- sqrt(pmax(rowSums((B_grid %*% V) * B_grid), 0))
+  z     <- stats::qnorm(1 - (1 - conf_level) / 2)
+  curve <- data.frame(t = t_grid, estimate = pred, se = se_g,
+                      lower = pred - z * se_g, upper = pred + z * se_g)
 
   # ── 6. Assemble output ───────────────────────────────────────────────────────
   structure(
     list(
-      curve        = curve_est$curve,
-      ate          = mean(curve_est$curve$estimate),
-      weights      = if (method != "gcomp") weights else NULL,
-      gps_fit      = gps_fit,
-      outcome_fit  = outcome_fit,
+      curve        = curve,
+      ate          = mean(curve$estimate),
+      weights      = est$weights,
+      gps_fit      = est$gps_fit,
+      outcome_fit  = est$outcome_fit,
+      curve_coef   = est$beta,
+      curve_vcov   = V,
       call         = cl,
       method       = method,
       spline_type  = spline_type,
@@ -205,11 +224,11 @@ causal_spline <- function(formula,
       t_range      = t_range,
       conf_level   = conf_level,
       data_summary = list(
-        n      = n,
-        t_mean = mean(Tr),
-        t_sd   = stats::sd(Tr),
+        n       = n,
+        t_mean  = mean(Tr),
+        t_sd    = stats::sd(Tr),
         t_range = t_range,
-        y_mean = mean(Y)
+        y_mean  = mean(Y)
       )
     ),
     class = "causal_spline"
@@ -221,7 +240,7 @@ causal_spline <- function(formula,
 
 #' @keywords internal
 .parse_causal_formula <- function(formula, data) {
-  f_char <- deparse(formula)
+  f_char <- paste(deparse(formula, width.cutoff = 500L), collapse = " ")
   if (!grepl("\\|", f_char))
     stop("Formula must use '|' to separate treatment from covariates.\n",
          "  Example: Y ~ T | X1 + X2")
@@ -230,161 +249,144 @@ causal_spline <- function(formula,
   lhs_rhs         <- trimws(parts[1])
   confounders_str <- trimws(parts[2])
 
-  lhs_rhs_form <- stats::as.formula(lhs_rhs)
-  mf  <- stats::model.frame(lhs_rhs_form, data = data, na.action = stats::na.omit)
-  Y   <- stats::model.response(mf)
-  Tr  <- mf[, 2]
+  env   <- environment(formula)
+  if (is.null(env)) env <- parent.frame()
+  f_yt  <- stats::as.formula(lhs_rhs, env = env)
+  f_x   <- stats::as.formula(paste("~", confounders_str), env = env)
 
-  conf_form <- stats::as.formula(paste("~", confounders_str))
-  X_mat     <- stats::model.matrix(conf_form,
-                                   data = data[stats::complete.cases(data), ])[, -1, drop = FALSE]
+  # Drop a row only if a variable used in the model is missing, and drop the
+  # same rows from Y, T and X.
+  mf_yt <- stats::model.frame(f_yt, data = data, na.action = stats::na.pass)
+  mf_x  <- stats::model.frame(f_x,  data = data, na.action = stats::na.pass)
+  if (ncol(mf_yt) != 2)
+    stop("Exactly one treatment variable is required before '|'.")
+  keep  <- stats::complete.cases(mf_yt) & stats::complete.cases(mf_x)
+  if (any(!keep))
+    message("[CausalSpline] ", sum(!keep),
+            " row(s) with missing values removed.")
+  mf_x  <- droplevels(mf_x[keep, , drop = FALSE])
+  X_mat <- stats::model.matrix(f_x, data = mf_x)
+  X_mat <- X_mat[, colnames(X_mat) != "(Intercept)", drop = FALSE]
 
-  list(Y = as.numeric(Y), T = as.numeric(Tr), X = X_mat)
+  list(Y = as.numeric(mf_yt[keep, 1]), T = as.numeric(mf_yt[keep, 2]),
+       X = X_mat)
 }
 
 
+# Design matrix (1, spline(t)) for the dose-response curve
+#' @keywords internal
+.spline_design <- function(t, spline_type, knots, t_range) {
+  fn <- if (spline_type == "ns") splines::ns else splines::bs
+  # Values outside the range trigger a basis warning; predict() has its own.
+  b  <- suppressWarnings(fn(t, knots = knots, Boundary.knots = t_range,
+                            intercept = FALSE))
+  cbind(1, matrix(as.numeric(b), nrow = length(t)))
+}
+
+
+# Stabilised GPS weights f(T) / f(T | X)
 #' @keywords internal
 .compute_ipw_weights <- function(Tr, gps_fit, family) {
-  t_pred <- stats::fitted(gps_fit$model)
-  t_res  <- stats::residuals(gps_fit$model)
-  sigma  <- stats::sd(t_res)
+  mu <- stats::fitted(gps_fit$model)
 
   if (family == "gaussian") {
-    f_t_given_x <- stats::dnorm(Tr, mean = t_pred, sd = sigma)
-    f_t         <- stats::dnorm(Tr, mean = mean(Tr), sd = stats::sd(Tr))
+    sigma <- stats::sd(stats::residuals(gps_fit$model))
+    num   <- stats::dnorm(Tr, mean(Tr), stats::sd(Tr))
+    den   <- stats::dnorm(Tr, mu, sigma)
 
   } else if (family == "gamma") {
-    mu          <- t_pred
-    phi         <- sigma^2 / mean(mu)
-    shape       <- mu^2 / phi
-    rate        <- mu / phi
-    f_t_given_x <- stats::dgamma(Tr, shape = shape, rate = rate)
-    f_t         <- stats::dgamma(Tr,
-                                 shape = mean(Tr)^2 / stats::var(Tr),
-                                 rate  = mean(Tr)  / stats::var(Tr))
+    # Var(T | X) = dispersion * mu^2, so shape = 1 / dispersion
+    shape <- 1 / summary(gps_fit$model)$dispersion
+    num   <- stats::dgamma(Tr, shape = mean(Tr)^2 / stats::var(Tr),
+                           rate = mean(Tr) / stats::var(Tr))
+    den   <- stats::dgamma(Tr, shape = shape, rate = shape / mu)
+
   } else {
-    Tr_sc       <- (Tr - min(Tr) + 1e-6) / (max(Tr) - min(Tr) + 2e-6)
-    mu_sc       <- (t_pred - min(Tr) + 1e-6) / (max(Tr) - min(Tr) + 2e-6)
-    phi         <- max(mu_sc * (1 - mu_sc) / sigma^2 - 1, 1)
-    a           <- mu_sc * phi
-    b           <- (1 - mu_sc) * phi
-    f_t_given_x <- stats::dbeta(Tr_sc, a, b)
-    a0          <- mean(Tr_sc) * phi
-    b0          <- (1 - mean(Tr_sc)) * phi
-    f_t         <- stats::dbeta(Tr_sc, a0, b0)
+    # The model is fitted to T rescaled to (0, 1); mu is on that scale.
+    # Var = mu (1 - mu) / (1 + phi) = dispersion * mu (1 - mu)
+    y    <- (Tr - min(Tr) + 1e-6) / (max(Tr) - min(Tr) + 2e-6)
+    phi  <- max(1 / summary(gps_fit$model)$dispersion - 1, 1e-3)
+    m0   <- mean(y)
+    phi0 <- max(m0 * (1 - m0) / stats::var(y) - 1, 1e-3)
+    num  <- stats::dbeta(y, m0 * phi0, (1 - m0) * phi0)
+    den  <- stats::dbeta(y, mu * phi, (1 - mu) * phi)
   }
 
-  f_t / pmax(f_t_given_x, 1e-10)
+  num / pmax(den, 1e-10)
 }
 
 
+# Coefficients beta of E[Y(t)] = (1, spline(t))' beta
+#
+# ipw   : weighted regression of Y on the treatment spline.
+# gcomp : outcome regression on spline(T) + X, averaged over X.
+# dr    : regression on the spline of the pseudo-outcome
+#         w (Y - m(T, X)) + mbar(T)   (Kennedy et al., 2017).
 #' @keywords internal
-.fit_ipw_spline <- function(Y, T_basis, T_basis_grid, weights,
-                            se_method, boot_reps, conf_level, Tr, t_grid) {
-  df_wls <- data.frame(Y = Y, T_basis)
-  fit    <- stats::lm(Y ~ ., data = df_wls, weights = weights)
-  pred   <- as.numeric(cbind(1, T_basis_grid) %*% stats::coef(fit))
+.estimate_beta <- function(Y, Tr, X, B, method, spline_type, df_gps,
+                           gps_family, trim_quantiles, verbose) {
+  w <- NULL; gps_fit <- NULL; out_fit <- NULL; pseudo <- NULL
 
-  if (se_method == "sandwich") {
-    V    <- sandwich::vcovHC(fit, type = "HC3")
-    X_g  <- cbind(1, T_basis_grid)
-    se_g <- sqrt(pmax(rowSums((X_g %*% V) * X_g), 0))
+  if (method %in% c("ipw", "dr")) {
+    gps_fit <- gps_model(Tr, X, spline_type = spline_type, df = df_gps,
+                         family = gps_family, verbose = verbose)
+    w <- .compute_ipw_weights(Tr, gps_fit, gps_family)
+    if (!is.null(trim_quantiles)) w <- trim_weights(w, trim_quantiles)
+    w <- w / mean(w)
+    if (verbose) message("[CausalSpline] ESS = ",
+                         round(sum(w)^2 / sum(w^2)))
+  }
+
+  k  <- ncol(B)
+  Bs <- B[, -1, drop = FALSE]
+  colnames(Bs) <- paste0("s", seq_len(k - 1))
+
+  if (method == "ipw") {
+    d       <- data.frame(Y = Y, Bs)
+    d$.w    <- w
+    out_fit <- stats::lm(Y ~ . - .w, data = d, weights = .w)
+    beta    <- unname(stats::coef(out_fit))
   } else {
-    boot_fn <- function(data, idx) {
-      w_b  <- weights[idx]
-      df_b <- data[idx, ]
-      fb   <- stats::lm(Y ~ ., data = df_b, weights = w_b)
-      as.numeric(cbind(1, T_basis_grid) %*% stats::coef(fb))
+    out_fit <- stats::lm(Y ~ ., data = data.frame(Y = Y, Bs, X))
+    cf      <- unname(stats::coef(out_fit))
+    beta    <- cf[seq_len(k)]
+    if (ncol(X) > 0) beta[1] <- beta[1] + sum(colMeans(X) * cf[-seq_len(k)])
+    if (method == "dr") {
+      pseudo <- w * stats::residuals(out_fit) + as.numeric(B %*% beta)
+      beta   <- unname(stats::coef(stats::lm.fit(B, pseudo)))
     }
-    boot_df <- data.frame(Y = Y, T_basis)
-    bt      <- boot::boot(boot_df, boot_fn, R = boot_reps)
-    se_g    <- apply(bt$t, 2, stats::sd, na.rm = TRUE)
   }
 
-  z     <- stats::qnorm(1 - (1 - conf_level) / 2)
-  curve <- data.frame(
-    t        = t_grid,
-    estimate = pred,
-    se       = se_g,
-    lower    = pred - z * se_g,
-    upper    = pred + z * se_g
-  )
-  list(curve = curve, fit = fit)
+  list(beta = beta, weights = w, gps_fit = gps_fit, outcome_fit = out_fit,
+       pseudo = pseudo)
 }
 
 
+# Large-sample covariance of beta. The estimated GPS is treated as known.
 #' @keywords internal
-.fit_gcomp_spline <- function(Y, Tr, T_basis, T_basis_grid, X,
-                              spline_type, knots_exposure, t_range,
-                              t_grid, se_method, boot_reps, conf_level) {
-  df_ols <- data.frame(Y = Y, T_basis, X)
-  fit    <- stats::lm(Y ~ ., data = df_ols)
+.sandwich_beta <- function(Y, X, B, est, method) {
+  k <- ncol(B); n <- nrow(B)
+  if (method == "ipw")
+    return(unname(sandwich::vcovHC(est$outcome_fit, type = "HC3")))
 
-  n         <- length(Y)
-  ng        <- length(t_grid)
-  pred_mean <- numeric(ng)
-  spline_fn <- if (spline_type == "ns") splines::ns else splines::bs
-  T_b_ref   <- spline_fn(Tr, knots = knots_exposure,
-                         Boundary.knots = t_range, intercept = FALSE)
+  cf  <- unname(stats::coef(est$outcome_fit))
+  g   <- cf[-seq_len(k)]
+  Xc  <- sweep(X, 2, colMeans(X))
+  xg  <- as.numeric(Xc %*% g)
 
-  for (j in seq_len(ng)) {
-    T_b_j        <- stats::predict(T_b_ref, newx = rep(t_grid[j], n))
-    df_j         <- data.frame(T_b_j, X)
-    colnames(df_j) <- colnames(df_ols)[-1]
-    pred_mean[j] <- mean(stats::predict(fit, newdata = df_j))
+  if (method == "gcomp") {
+    V <- unname(sandwich::vcovHC(est$outcome_fit, type = "HC3"))
+    L <- cbind(diag(k), matrix(0, k, ncol(X)))
+    L[1, -seq_len(k)] <- colMeans(X)
+    V <- L %*% V %*% t(L)
+    V[1, 1] <- V[1, 1] + stats::var(xg) / n   # averaging over sampled X
+    return(V)
   }
 
-  if (se_method == "bootstrap") {
-    boot_fn <- function(data_list, idx) {
-      Y_b  <- data_list$Y[idx]
-      Tr_b <- data_list$Tr[idx]
-      X_b  <- data_list$X[idx, , drop = FALSE]
-      T_b  <- spline_fn(Tr_b, knots = knots_exposure,
-                        Boundary.knots = t_range, intercept = FALSE)
-      df_b <- data.frame(Y = Y_b, T_b, X_b)
-      colnames(df_b) <- colnames(df_ols)
-      fb   <- stats::lm(Y ~ ., data = df_b)
-      sapply(t_grid, function(tv) {
-        T_bj <- stats::predict(T_b, newx = rep(tv, length(Y_b)))
-        dj   <- data.frame(T_bj, X_b)
-        colnames(dj) <- colnames(df_ols)[-1]
-        mean(stats::predict(fb, newdata = dj))
-      })
-    }
-    data_list <- list(Y = Y, Tr = Tr, X = X)
-    bt        <- boot::boot(data_list, boot_fn, R = boot_reps)
-    se_g      <- apply(bt$t, 2, stats::sd, na.rm = TRUE)
-
-  } else {
-    V    <- sandwich::vcovHC(fit, type = "HC3")
-    X_g  <- cbind(1, T_basis_grid,
-                  matrix(colMeans(X), nrow = ng, ncol = ncol(X), byrow = TRUE))
-    se_g <- sqrt(pmax(rowSums((X_g %*% V) * X_g), 0))
-  }
-
-  z     <- stats::qnorm(1 - (1 - conf_level) / 2)
-  curve <- data.frame(
-    t        = t_grid,
-    estimate = pred_mean,
-    se       = se_g,
-    lower    = pred_mean - z * se_g,
-    upper    = pred_mean + z * se_g
-  )
-  list(curve = curve, fit = fit)
-}
-
-
-#' @keywords internal
-.combine_dr <- function(ipw, gcomp, conf_level) {
-  est  <- 0.5 * ipw$curve$estimate + 0.5 * gcomp$curve$estimate
-  se_g <- sqrt(0.5^2 * ipw$curve$se^2 + 0.5^2 * gcomp$curve$se^2)
-  z    <- stats::qnorm(1 - (1 - conf_level) / 2)
-  curve <- data.frame(
-    t        = ipw$curve$t,
-    estimate = est,
-    se       = se_g,
-    lower    = est - z * se_g,
-    upper    = est + z * se_g
-  )
-  list(curve = curve)
+  # Doubly robust: influence function of the projected curve
+  Qi  <- solve(crossprod(B))
+  lev <- rowSums((B %*% Qi) * B)
+  r   <- (est$pseudo - as.numeric(B %*% est$beta)) / (1 - lev)
+  psi <- B * r + outer(xg, colMeans(B))
+  Qi %*% crossprod(psi) %*% Qi
 }

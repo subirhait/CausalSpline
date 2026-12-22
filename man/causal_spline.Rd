@@ -31,8 +31,8 @@ confounders. Example: \code{Y ~ T | X1 + X2 + X3}.}
 
 \item{method}{Character string. Estimation method: \code{"ipw"} (inverse
 probability weighting via GPS), \code{"gcomp"} (g-computation / outcome
-regression), or \code{"dr"} (doubly-robust, combines both). Default
-\code{"ipw"}.}
+regression), or \code{"dr"} (augmented doubly-robust estimator; see
+Details). Default \code{"ipw"}.}
 
 \item{spline_type}{Character string. Type of spline basis for \eqn{f(T)}:
 \code{"ns"} (natural cubic spline, default) or \code{"bs"} (B-spline).}
@@ -44,8 +44,9 @@ regression), or \code{"dr"} (doubly-robust, combines both). Default
 treatment spline. If \code{NULL} (default), knots are placed at quantiles
 of the treatment distribution.}
 
-\item{df_gps}{Integer. Degrees of freedom for the GPS (propensity) spline
-used in the \code{"ipw"} method. Default \code{4}.}
+\item{df_gps}{Integer or \code{NULL}. Degrees of freedom for the spline of
+each continuous covariate in the GPS model (\code{"ipw"} and
+\code{"dr"}). Default \code{4}. Use \code{NULL} for linear covariates.}
 
 \item{gps_family}{Character string. Family for the GPS model:
 \code{"gaussian"} (default) for a linear GPS, \code{"gamma"}, or
@@ -62,7 +63,8 @@ which to evaluate \eqn{E[Y(t)]}. Default \code{100}.}
 evaluate the curve. Overrides \code{eval_grid} if supplied.}
 
 \item{se_method}{Character string. Method for standard errors:
-\code{"sandwich"} (default, fast) or \code{"bootstrap"}.}
+\code{"sandwich"} (default, fast; treats the estimated GPS as known) or
+\code{"bootstrap"} (refits every step, including the GPS model).}
 
 \item{boot_reps}{Integer. Number of bootstrap replications when
 \code{se_method = "bootstrap"}. Default \code{500}.}
@@ -77,12 +79,15 @@ An object of class \code{"causal_spline"} with elements:
 \describe{
   \item{\code{curve}}{A data frame with columns \code{t} (treatment grid),
     \code{estimate} (E[Y(t)]), \code{se}, \code{lower}, \code{upper}.}
-  \item{\code{ate}}{Estimated average treatment effect over the observed
-    treatment range (scalar).}
+  \item{\code{ate}}{Mean of the estimated curve over the evaluation grid.
+    This is an average outcome level, not a treatment contrast. The name is
+    kept for compatibility.}
   \item{\code{weights}}{Numeric vector of final (trimmed, normalised)
     IPW weights (only for \code{method = "ipw"} or \code{"dr"}).}
   \item{\code{gps_fit}}{The fitted GPS model object.}
   \item{\code{outcome_fit}}{The fitted outcome model object.}
+  \item{\code{curve_coef}, \code{curve_vcov}}{Coefficients of the curve on
+    the basis (1, spline(t)) and their covariance matrix.}
   \item{\code{call}}{The matched call.}
   \item{\code{method}}{The estimation method used.}
   \item{\code{spline_type}}{Spline type used.}
@@ -98,6 +103,18 @@ G-computation (outcome regression). The exposure-response curve is modelled
 as a natural cubic spline or B-spline, allowing thresholds, diminishing
 returns, and other nonlinear patterns to be recovered without parametric
 assumptions on the functional form.
+}
+\details{
+With \code{method = "dr"} the function forms the pseudo-outcome
+\deqn{\xi = w \{Y - \hat m(T, X)\} + n^{-1} \sum_j \hat m(T, X_j),}
+where \eqn{w} is the stabilised GPS weight and \eqn{\hat m} is the outcome
+regression, and regresses \eqn{\xi} on the treatment spline (Kennedy et al.,
+2017). The curve is consistent, up to spline approximation error and weight
+trimming, if either the GPS model or the outcome model is correct. The
+default standard errors assume both are correct; use
+\code{se_method = "bootstrap"} when that is in doubt.
+
+Rows with a missing value in any model variable are removed.
 }
 \examples{
 # Simulate nonlinear dose-response data
@@ -117,6 +134,11 @@ plot(fit_gc, truth = dat)
 
 }
 \references{
+Kennedy, E. H., Ma, Z., McHugh, M. D., & Small, D. S. (2017).
+Non-parametric methods for doubly robust estimation of continuous treatment
+effects. \emph{Journal of the Royal Statistical Society: Series B}, 79(4),
+1229-1245. \doi{10.1111/rssb.12212}
+
 Hirano, K., & Imbens, G. W. (2004). The propensity score with continuous
 treatments. \emph{Applied Bayesian Modeling and Causal Inference from
 Incomplete-Data Perspectives}, 226164, 73-84.
